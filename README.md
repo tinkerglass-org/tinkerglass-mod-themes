@@ -32,7 +32,7 @@ The card of Windows 7 is translucent, so the goggles' own UI shows through the c
 DJI's menus get the colors of a look, not its shapes.
 
 DJI gives the console the look of DJI's own menus and leaves DJI's menus as they are. Besides colors
-and corners it changes the console's layout and controls (`tg_style_ext`, SDK 1.7.0): the rail and
+and corners it changes the console's layout and controls (`tg_style_ext`, SDK 1.10.0): the rail and
 the page as two panels, a ring around the focused row, pill switches, tabs with the icon over the
 label, values with up/down arrows, a centered title, row and tab sizes and the humanist font. Its
 colors and sizes are read off screenshots of DJI's menus; nothing of DJI's firmware is in it.
@@ -44,7 +44,7 @@ menus keep the dark palette in both modes, because their text stays white.
 The web panel previews the active palette, switches themes and Dark mode, and exposes color
 pickers for all 16 palette roles when **Custom** is chosen (stored in
 `data/themes/custom.conf`). Changes apply live without restarting the goggles UI.
-From the host CLI: `./tg config themes palette=Ember dark=0`. Removing the mod or
+From the host CLI: `tg config themes palette=Ember dark=0`. Removing the mod or
 choosing **Original** restores stock colors cleanly.
 
 Each line in `custom.conf` has the form `role=#RRGGBB`. Missing roles fall back to
@@ -56,7 +56,7 @@ protected readable surfaces and inks.
 
 1. Add its name to `theme.names` in [contract.json](contract.json) and to `palette.options` and
    `dark.when` in [mod.json](mod.json). A setting holds at most 24 choices
-   (`core.settings` 1.7.0; 17 are taken).
+   (`core.settings` 1.10.0; 17 are taken).
 2. Add its 16 colors to `theme` (opaque but for `line`: DJI's menus use them too; a translucent
    console palette goes into `theme_console`) and its light variant to `theme_light`, under the name in lower
    case with `_` for other characters. Values are `0xAARRGGBB` as decimal numbers, in `roles` order.
@@ -64,7 +64,7 @@ protected readable surfaces and inks.
    `style_fields` order (`device/sdk/tg_palette.h` describes the fields). For layout and controls,
    add a `tg_style_ext` to `theme_ext` and `theme_light_ext`, in `ext_fields` order.
 4. Add the name to `THEMES` in [palette.h](palette.h), and the style and the layout to their tables.
-5. Run `./tg dev build` and the tests: they check the contrast of text on every surface.
+5. Run `tg dev build` and the tests: they check the contrast of text on every surface.
 
 ## Rendering
 
