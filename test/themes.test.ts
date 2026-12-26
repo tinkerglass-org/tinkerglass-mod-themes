@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
@@ -24,10 +24,42 @@ test("stock hooks, custom.conf, and dynamic run/ui/palette updates work end-to-e
   try {
     const bin = join(tmp, "driver");
     ccSanitized(bin, join(HERE, "driver.c"), [
-      "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter",
+      "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-parameter", "-pthread",
       "-I", MOD, "-I", join(PLATFORM, "device/sdk"),
     ]);
     execFileSync(bin, [], { env: { ...process.env, TG_TEST_RUN_DIR: tmp }, stdio: "inherit" });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("every theme reads back as saved through the platform's config reader", async (t) => {
+  const { tmpDir } = await modImport("host/leftovers.ts");
+  const { settingsText } = await modImport("host/core/src/plan.ts");
+  const { validateManifest } = await modImport("host/core/src/mod/manifest.ts");
+  if (process.platform !== "linux") {
+    t.skip("requires Linux cc");
+    return;
+  }
+  const tmp = tmpDir("theme-config-");
+  try {
+    const manifest = validateManifest(manifestJson);
+    const ver = join(tmp, "vendor/tinkerglass/v1");
+    mkdirSync(ver, { recursive: true });
+    symlinkSync("v1", join(tmp, "vendor/tinkerglass/current"));
+    writeFileSync(join(ver, "settings"), settingsText([{ id: manifest.id, manifest, files: [] } as never]));
+    mkdirSync(join(tmp, "data/tinkerglass/config"), { recursive: true });
+    const bin = join(tmp, "config-driver");
+    const sanitizer = process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [];
+    execFileSync("cc", [...sanitizer, "-DTG_HOST", "-std=gnu11", "-Wall", "-Wextra", "-Wno-format-truncation",
+      "-I", join(PLATFORM, "device/sdk"), "-I", join(PLATFORM, "device/runtime/common"),
+      "-o", bin, join(HERE, "config-driver.c"), join(PLATFORM, "device/runtime/common/tgc.c")], { stdio: "inherit" });
+    assert.equal(contract.theme.names.length, 17);
+    for (const name of contract.theme.names) {
+      writeFileSync(join(tmp, "data/tinkerglass/config/themes.conf"), `palette=${name}\ndark=1\n`);
+      const r = spawnSync(bin, [name], { env: { ...process.env, TG_ROOT: tmp }, stdio: "inherit" });
+      assert.equal(r.status, 0, `${name} is kept, not replaced by the default`);
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -38,15 +70,15 @@ test("manifest validates with live palette config and custom.conf data slot", as
   const { settingsText } = await modImport("host/core/src/plan.ts");
   const manifest = validateManifest(manifestJson);
   assert.equal(manifest.schema, 3);
-  assert.equal(manifest.sdk, "^1.6.0");
-  assert.equal(manifest.requires?.["core.settings"], "^1.5.0");
+  assert.equal(manifest.sdk, "^1.10.0");
+  assert.equal(manifest.requires?.["core.settings"], "^1.10.0");
   assert.equal(manifest.default, false);
   const config = manifest.config!;
   assert.deepEqual(config.palette.options, contract.theme.names);
   assert.equal(config.palette.default, "Tinkerglass");
   assert.equal(needsReload(manifest, ["palette", "dark"]), false);
   assert.equal(config.dark.default, true);
-  assert.deepEqual(config.dark.when, { palette: contract.theme.names.filter((n) => n !== "Original" && n !== "Custom") });
+  assert.deepEqual(config.dark.when, { palette: contract.theme.names.filter((n) => !["Original", "DJI", "Custom"].includes(n)) });
   assert.equal(manifest.data?.custom.file, "custom.conf");
   const lines = settingsText([{ id: manifest.id, manifest, files: [] } as never]);
   assert.match(lines, /^live\tthemes\tpalette$/m);
@@ -71,6 +103,12 @@ test("every palette has a light variant, and a style has a value for each tg_sty
       assert.equal(style.length, contract.theme.style_fields.length, name);
     }
   assert.deepEqual(Object.keys(contract.theme_style), Object.keys(contract.theme_light_style));
+  assert.deepEqual(Object.keys(contract.theme_ext), Object.keys(contract.theme_light_ext));
+  for (const block of [contract.theme_ext, contract.theme_light_ext])
+    for (const [name, ext] of Object.entries(block)) {
+      assert.ok(named.includes(name), name);
+      assert.equal(ext.length, contract.theme.ext_fields.length, name);
+    }
   for (const [name, colors] of Object.entries(contract.theme_console)) {
     assert.ok(named.includes(name), name);
     assert.equal(colors.length, contract.theme.roles.length, name);
@@ -135,6 +173,9 @@ test("standalone panel renders active theme preview, selector, and conditional C
       assert.equal(previews.length, 1, name);
       assert.equal(previews[0][1], name);
       if (name !== "Custom") assert.doesNotMatch(selected, /type="color"/);
+      // Dark mode only where mod.json's dark.when has the theme: not for DJI, which has one look
+      if ([manifest.config!.dark!.when!.palette].flat().includes(name)) assert.match(selected, /id="themes-dark"/, name);
+      else assert.doesNotMatch(selected, /id="themes-dark"/, name);
       const palette = palettes[["Original", "Custom"].includes(name) ? "tinkerglass" : key(name)];
       for (const [css, role] of [["card", "card"], ["edge", "card_edge"], ["accent", "accent"], ["ink", "accent_ink"]]) {
         const hex = (palette[contract.theme.roles.indexOf(role)] & 0xffffff).toString(16).padStart(6, "0");

@@ -1,5 +1,5 @@
 {
-  "$comment": "Named palettes, straight-alpha AARRGGBB in roles order. Original leaves both renderers unchanged. A palette's key is its name in lower case with _ for other characters. theme_console holds the dark palette of the console where it differs from the one that the DJI menus get (a translucent one: the menus need opaque colors). theme_light holds the light variant of each palette (Dark mode off, console only); theme_style and theme_light_style hold tg_style values in style_fields order for the palettes that change shapes. Stock RGB values exclude external images. Background bitmap offsets are relative to dladdr's image base in libew_gls.so, one for each model: zv902 1.0.1600, zv300 1.0.900 (the same resources, DuThemedControlsCommonBackground and DuImageFocusMask). Their interior opacity is normalized to match the console's opaque surfaces while retaining edge coverage.",
+  "$comment": "Named palettes, straight-alpha AARRGGBB in roles order. Original leaves both renderers unchanged. A palette's key is its name in lower case with _ for other characters. theme_console holds the dark palette of the console where it differs from the one that the DJI menus get (a translucent one: the menus need opaque colors). theme_light holds the light variant of each palette (Dark mode off, console only); theme_style and theme_light_style hold tg_style values in style_fields order for the palettes that change shapes. theme_ext and theme_light_ext hold tg_style_ext values in ext_fields order (layout and control looks; the palette hash is filled in when published) for the palettes that have them. DJI's colors and sizes are read off screenshots of DJI's menus, and DJI's menus keep their own colors under it. Stock RGB values exclude external images. Background bitmap offsets are relative to dladdr's image base in libew_gls.so, one for each model: zv902 1.0.1600, zv300 1.0.900 (the same resources, DuThemedControlsCommonBackground and DuImageFocusMask). Their interior opacity is normalized to match the console's opaque surfaces while retaining edge coverage.",
   "theme": {
     "names": [
       "Original",
@@ -17,6 +17,7 @@
       "Hannah Montana Linux",
       "Bebian",
       "Ubuntu",
+      "DJI",
       "Custom"
     ],
     "roles": [
@@ -50,6 +51,22 @@
       "check",
       "thumb",
       "modal"
+    ],
+    "ext_fields": [
+      "flags",
+      "ring",
+      "row_h",
+      "row_gap",
+      "rail_w",
+      "tab_h",
+      "tab_gap",
+      "switch_off",
+      "switch_on",
+      "switch_knob",
+      "font",
+      "head_h",
+      "palette_hash_lo",
+      "palette_hash_hi"
     ],
     "tinkerglass": [
       4278520331,
@@ -302,6 +319,24 @@
       4284360528,
       4283046460,
       4284360528
+    ],
+    "dji": [
+      4279045389,
+      4281940796,
+      4294967295,
+      4289375148,
+      4294953984,
+      4278584839,
+      4293295650,
+      4280954159,
+      4195686168,
+      4198712646,
+      1382168,
+      1382168,
+      1382168,
+      3003121664,
+      4280492835,
+      1845493760
     ]
   },
   "theme_console": {
@@ -576,6 +611,24 @@
       4294695372,
       4293650154,
       4294695372
+    ],
+    "dji": [
+      4279045389,
+      4281940796,
+      4294967295,
+      4289375148,
+      4294953984,
+      4278584839,
+      4293295650,
+      4280954159,
+      4195686168,
+      4198712646,
+      1382168,
+      1382168,
+      1382168,
+      3003121664,
+      4280492835,
+      1845493760
     ]
   },
   "theme_style": {
@@ -671,6 +724,20 @@
       4286193632,
       4290006527,
       4294967295,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "dji": [
+      0,
+      90,
+      0,
+      0,
+      0,
+      0,
+      0,
       0,
       0,
       0,
@@ -774,6 +841,56 @@
       0,
       0,
       0,
+      0,
+      0
+    ],
+    "dji": [
+      0,
+      90,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "theme_ext": {
+    "dji": [
+      63,
+      4,
+      106,
+      0,
+      244,
+      152,
+      16,
+      4280229664,
+      4278251147,
+      4294967295,
+      1,
+      78,
+      0,
+      0
+    ]
+  },
+  "theme_light_ext": {
+    "dji": [
+      63,
+      4,
+      106,
+      0,
+      244,
+      152,
+      16,
+      4280229664,
+      4278251147,
+      4294967295,
+      1,
+      78,
       0,
       0
     ]

@@ -52,6 +52,9 @@
       Number.parseInt((rgbPattern.test(value) ? value : fallback).slice(1), 16);
   }));
   const named = $derived(chosen !== "Custom" && chosen !== "Original");
+  // mod.json's dark.when lists the themes with a light variant (DJI has one look)
+  const darkWhen = manifest.config?.dark?.when?.palette;
+  const hasDark = $derived(named && (darkWhen === undefined || [darkWhen].flat().includes(chosen)));
   const palette = $derived(chosen === "Custom" ? custom
     : (named && !dark ? lights : palettes)[named ? key(chosen) : "tinkerglass"] ?? palettes.tinkerglass);
 
@@ -153,7 +156,7 @@
       {/each}
     </div>
     {#if chosen === "Original"}<span class="small muted">Original console; DJI unchanged.</span>{/if}
-    {#if named && !dark}<span class="small muted">Light console; DJI menus keep the dark palette.</span>{/if}
+    {#if hasDark && !dark}<span class="small muted">Light console; DJI menus keep the dark palette.</span>{/if}
   </article>
 
   <div class="field">
@@ -166,7 +169,7 @@
     {#if manifest.config?.palette?.help}<span class="small muted">{manifest.config.palette.help}</span>{/if}
   </div>
 
-  {#if named}
+  {#if hasDark}
     <div class="field">
       <label class="small" for="themes-dark">
         <input id="themes-dark" type="checkbox" checked={dark} disabled={saving}

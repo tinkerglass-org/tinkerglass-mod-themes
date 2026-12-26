@@ -51,6 +51,7 @@ static tg_palette g_custom;
 static int g_pub_valid;
 static tg_palette g_pub_pal;
 static tg_style g_pub_style;
+static tg_style_ext g_pub_ext;
 
 static const struct { uintptr_t offset; int role; unsigned opacity; } BACKGROUNDS[] = {
     { TG_THEME_STOCK_MENU_BACKGROUND_OFFSET, TG_PAL_CARD, TG_THEME_STOCK_MENU_BACKGROUND_FILL >> 24 },
@@ -77,22 +78,69 @@ static int stock_bitmap(const bitmap *res) {
     return g_ui_base && dladdr(res, &info) && info.dli_fbase == g_ui_base;
 }
 
-/* A palette without shapes goes out as a version 1 file, which every console that has palettes reads. */
-static void publish_palette(const tg_host *host, const tg_palette *p, const tg_style *style) {
+static int install_file(const tg_host *host, const char *path, const void *data, size_t size) {
+    char tmp[576];
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", path, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        TG_LOG(host, TG_ERROR, "cannot write %s: %s", path, strerror(errno));
+        return -1;
+    }
+    const unsigned char *buf = data;
+    size_t left = size;
+    int err = 0;
+    while (left) {
+        ssize_t w = write(fd, buf, left);
+        if (w <= 0) {
+            if (w < 0 && errno == EINTR) continue;
+            err = w ? errno : EIO;
+            break;
+        }
+        buf += w;
+        left -= (size_t)w;
+    }
+    if (!err && fsync(fd) < 0) err = errno;
+    if (close(fd) < 0 && !err) err = errno;
+    if (!err && rename(tmp, path) < 0) err = errno;
+    if (err) {
+        unlink(tmp);
+        TG_LOG(host, TG_ERROR, "cannot install %s: %s", path, strerror(err));
+        errno = err;
+        return -1;
+    }
+    return 0;
+}
+
+static int remove_file(const tg_host *host, const char *path) {
+    if (unlink(path) == 0 || errno == ENOENT) return 0;
+    TG_LOG(host, TG_ERROR, "cannot remove %s: %s", path, strerror(errno));
+    return -1;
+}
+
+/* A palette without shapes goes out as a version 1 file, which every console that has palettes reads.
+ * The layout and control looks go to a file of their own, written first, which only a console that has
+ * them reads: the other consoles draw the palette and the style. */
+static void publish_palette(const tg_host *host, const tg_palette *p, const tg_style *style, const tg_style_ext *ext) {
     static const tg_style none;
+    static const tg_style_ext no_ext;
     if (!host || !host->path) return;
-    char dir[512], path[544], tmp[576];
+    char dir[512], path[544], ext_path[544];
     if (host->path(TG_PATH_KIND_RUN, "ui", dir, sizeof dir) < 0) return;
     snprintf(path, sizeof path, "%s/palette", dir);
+    snprintf(ext_path, sizeof ext_path, "%s/style_ext", dir);
     if (!p) {
-        unlink(path);
         g_pub_valid = 0;
+        if (remove_file(host, path) == 0) remove_file(host, ext_path);
         return;
     }
     if (!style) style = &none;
+    if (!ext) ext = &no_ext;
     int styled = memcmp(style, &none, sizeof none) != 0;
+    int extended = memcmp(ext, &no_ext, sizeof no_ext) != 0;
     if (g_pub_valid && memcmp(&g_pub_pal, p, sizeof *p) == 0 &&
-        memcmp(&g_pub_style, style, sizeof *style) == 0) return;
+        memcmp(&g_pub_style, style, sizeof *style) == 0 && memcmp(&g_pub_ext, ext, sizeof *ext) == 0) return;
+    /* the files change below; until both are in place the cache describes neither */
+    g_pub_valid = 0;
     if (mkdir(dir, 0755) < 0 && errno != EEXIST) {
         TG_LOG(host, TG_ERROR, "cannot create %s: %s", dir, strerror(errno));
         return;
@@ -100,40 +148,30 @@ static void publish_palette(const tg_host *host, const tg_palette *p, const tg_s
     tg_style_file f = { .head = { .magic = TG_PALETTE_MAGIC, .palette = *p,
                                   .version = styled ? TG_PALETTE_VERSION_STYLED : TG_PALETTE_VERSION },
                         .style = *style };
-    snprintf(tmp, sizeof tmp, "%s.tmp.%d", path, (int)getpid());
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        TG_LOG(host, TG_ERROR, "cannot write %s: %s", path, strerror(errno));
-        return;
+    size_t size = styled ? sizeof f : sizeof f.head;
+    /* Readers ignore a sidecar that names a different palette. Keep the old one until its palette
+     * has been replaced, so a failed switch to a plain theme leaves the old pair intact. */
+    if (extended) {
+        uint64_t pair = tg_style_pair_hash(&f, size);
+        tg_style_ext_file x = { .magic = TG_STYLE_EXT_MAGIC, .version = TG_STYLE_EXT_VERSION, .ext = *ext };
+        x.ext.palette_hash_lo = (uint32_t)pair;
+        x.ext.palette_hash_hi = (uint32_t)(pair >> 32);
+        if (install_file(host, ext_path, &x, sizeof x) < 0) return;
     }
-    const unsigned char *buf = (const unsigned char *)&f;
-    size_t left = styled ? sizeof f : sizeof f.head;
-    while (left) {
-        ssize_t w = write(fd, buf, left);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            close(fd); unlink(tmp);
-            TG_LOG(host, TG_ERROR, "cannot write %s: %s", path, strerror(errno));
-            return;
-        }
-        buf += w;
-        left -= (size_t)w;
-    }
-    if (fsync(fd) < 0 || close(fd) < 0 || rename(tmp, path) < 0) {
-        unlink(tmp);
-        TG_LOG(host, TG_ERROR, "cannot install %s: %s", path, strerror(errno));
-        return;
-    }
+    if (install_file(host, path, &f, size) < 0) return;
+    if (!extended && remove_file(host, ext_path) < 0) return;
     g_pub_pal = *p;
     g_pub_style = *style;
+    g_pub_ext = *ext;
     g_pub_valid = 1;
 }
 
 static void publish_choice(const tg_host *host, const theme_choice *c) {
     const tg_style *style = NULL;
+    const tg_style_ext *ext = NULL;
     const tg_palette *p = !strcmp(THEME_NAMES[c->index], "Custom") ? &c->custom
-                          : theme_console(THEME_NAMES[c->index], c->dark, &style);
-    publish_palette(host, p, style);
+                          : theme_console(THEME_NAMES[c->index], c->dark, &style, &ext);
+    publish_palette(host, p, style, ext);
 }
 
 static int read_custom_file(const tg_host *host, char buf[TG_THEME_ROLES_COUNT][32], const char *colors[TG_THEME_ROLES_COUNT]) {
@@ -241,16 +279,18 @@ int CoreRoot__DoesNeedUpdate(void *root) {
         theme_choice choice = g_wanted;
         pthread_mutex_unlock(&g_choice_lock);
         int custom = !strcmp(THEME_NAMES[choice.index], "Custom");
-        if (choice.index != g_applied || (custom && memcmp(&choice.custom, &g_custom, sizeof g_custom))) {
+        const tg_palette *wanted = custom ? &g_custom : theme_stock(THEME_NAMES[choice.index]);
+        if (wanted != __atomic_load_n(&g_palette, __ATOMIC_RELAXED) ||
+            (custom && memcmp(&choice.custom, &g_custom, sizeof g_custom))) {
             while (g_flush(NULL)) {}
             /* Only this UI thread mutates active colors, with old graphics tasks drained. */
             if (custom) g_custom = choice.custom;
-            __atomic_store_n(&g_palette, custom ? &g_custom : theme_palette(THEME_NAMES[choice.index]), __ATOMIC_RELEASE);
+            __atomic_store_n(&g_palette, wanted, __ATOMIC_RELEASE);
             int discarded = g_clean();
             g_invalidate(root, (ew_rect){ 0, 0, TG_SCREEN_W, TG_SCREEN_H });
-            g_applied = choice.index;
             TG_LOG(H, TG_INFO, "palette %s applied live (%d cached surfaces discarded)", THEME_NAMES[choice.index], discarded);
         }
+        g_applied = choice.index;
     }
     return fn(root);
 }
@@ -371,7 +411,7 @@ int tg_mod_init(const tg_host *host) {
     pthread_mutex_unlock(&g_choice_lock);
     g_custom = choice.custom;
     const tg_palette *initial = !strcmp(THEME_NAMES[choice.index], "Custom") ? &g_custom
-                                : theme_palette(THEME_NAMES[choice.index]);
+                                : theme_stock(THEME_NAMES[choice.index]);
     __atomic_store_n(&g_palette, initial, __ATOMIC_RELEASE);
     publish_choice(host, &choice);
     __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);

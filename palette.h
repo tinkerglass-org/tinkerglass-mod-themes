@@ -12,7 +12,7 @@ static const char *const THEME_ROLES[] = TG_THEME_ROLES;
 #define THEMES(X) \
     X(TINKERGLASS) X(EMBER) X(OCEAN) X(VIOLET) X(JOSHUA) X(NEON) \
     X(WINDOWS_98) X(XP_CLASSIC) X(WINDOWS_XP) X(WINDOWS_7) X(TEMPLEOS) \
-    X(HANNAH_MONTANA_LINUX) X(BEBIAN) X(UBUNTU)
+    X(HANNAH_MONTANA_LINUX) X(BEBIAN) X(UBUNTU) X(DJI)
 #define X(k) THEME_##k,
 enum { THEMES(X) THEME_COUNT };
 #undef X
@@ -26,13 +26,22 @@ static const tg_palette THEME_LIGHT[] = { THEMES(X) };
 /* The console's dark palette where it is translucent; DJI's menus need the opaque one. */
 static const tg_palette THEME_GLASS_WINDOWS_7 = { .color = TG_THEME_CONSOLE_WINDOWS_7 };
 static const tg_style THEME_STYLE[THEME_COUNT] = {
+    [THEME_DJI] = TG_THEME_STYLE_DJI,
     [THEME_WINDOWS_98] = TG_THEME_STYLE_WINDOWS_98, [THEME_XP_CLASSIC] = TG_THEME_STYLE_XP_CLASSIC,
     [THEME_WINDOWS_XP] = TG_THEME_STYLE_WINDOWS_XP, [THEME_WINDOWS_7] = TG_THEME_STYLE_WINDOWS_7,
     [THEME_TEMPLEOS] = TG_THEME_STYLE_TEMPLEOS,
     [THEME_HANNAH_MONTANA_LINUX] = TG_THEME_STYLE_HANNAH_MONTANA_LINUX,
     [THEME_BEBIAN] = TG_THEME_STYLE_BEBIAN,
 };
+/* Layout and control looks, for the themes that have them (tg_style_ext; zeros: none). */
+static const tg_style_ext THEME_EXT[THEME_COUNT] = {
+    [THEME_DJI] = TG_THEME_EXT_DJI,
+};
+static const tg_style_ext THEME_LIGHT_EXT[THEME_COUNT] = {
+    [THEME_DJI] = TG_THEME_LIGHT_EXT_DJI,
+};
 static const tg_style THEME_LIGHT_STYLE[THEME_COUNT] = {
+    [THEME_DJI] = TG_THEME_LIGHT_STYLE_DJI,
     [THEME_WINDOWS_98] = TG_THEME_LIGHT_STYLE_WINDOWS_98, [THEME_XP_CLASSIC] = TG_THEME_LIGHT_STYLE_XP_CLASSIC,
     [THEME_WINDOWS_XP] = TG_THEME_LIGHT_STYLE_WINDOWS_XP, [THEME_WINDOWS_7] = TG_THEME_LIGHT_STYLE_WINDOWS_7,
     [THEME_TEMPLEOS] = TG_THEME_LIGHT_STYLE_TEMPLEOS,
@@ -41,6 +50,7 @@ static const tg_style THEME_LIGHT_STYLE[THEME_COUNT] = {
 };
 _Static_assert(THEME_COUNT + 2 == TG_THEME_NAMES_COUNT, "a palette for each name but Original and Custom");
 _Static_assert(TG_THEME_STYLE_FIELDS_COUNT * sizeof(uint32_t) == sizeof(tg_style), "style_fields is tg_style");
+_Static_assert(TG_THEME_EXT_FIELDS_COUNT * sizeof(uint32_t) == sizeof(tg_style_ext), "ext_fields is tg_style_ext");
 
 static const struct { uint32_t rgb; int role; } THEME_STOCK[] = {
     { TG_THEME_STOCK_ACCENT, TG_PAL_ACCENT },
@@ -61,16 +71,28 @@ static inline const tg_palette *theme_palette(const char *name) {
     return NULL;
 }
 
-/* What the console gets for a named palette: its light variant while dark mode is off, and in
- * *style its shapes (NULL: the console's own). */
-static inline const tg_palette *theme_console(const char *name, int dark, const tg_style **style) {
+/* What recolors DJI's own menus: the palette of the name, except that DJI's look is DJI's own
+ * menus, which stay as they are. */
+static inline const tg_palette *theme_stock(const char *name) {
+    if (name && !strcmp(name, "DJI")) return NULL;
+    return theme_palette(name);
+}
+
+/* What the console gets for a named palette: its light variant while dark mode is off, in *style its
+ * shapes and in *ext its layout and control looks (NULL: the console's own). */
+static inline const tg_palette *theme_console(const char *name, int dark, const tg_style **style,
+                                              const tg_style_ext **ext) {
     static const tg_style none;
+    static const tg_style_ext no_ext;
     const tg_palette *p = theme_palette(name);
     *style = NULL;
+    *ext = NULL;
     if (!p) return NULL;
     size_t i = (size_t)(p - THEME_PALETTES);
     const tg_style *s = dark ? &THEME_STYLE[i] : &THEME_LIGHT_STYLE[i];
     if (memcmp(s, &none, sizeof none)) *style = s;
+    const tg_style_ext *x = dark ? &THEME_EXT[i] : &THEME_LIGHT_EXT[i];
+    if (memcmp(x, &no_ext, sizeof no_ext)) *ext = x;
     if (!dark) return &THEME_LIGHT[i];
     return i == THEME_WINDOWS_7 ? &THEME_GLASS_WINDOWS_7 : p;
 }

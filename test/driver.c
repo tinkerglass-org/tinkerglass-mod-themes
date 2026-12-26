@@ -2,16 +2,44 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+static int fail_sync, failed_fd = -1;
+static const char *fail_remove;
+
+static int fake_fsync(int fd) {
+    if (!fail_sync) return fsync(fd);
+    failed_fd = fd;
+    errno = ENOSPC;
+    return -1;
+}
+
+static int fake_unlink(const char *path) {
+    if (fail_remove && !strcmp(path, fail_remove)) {
+        errno = EACCES;
+        return -1;
+    }
+    int rc = unlink(path);
+    if (fail_sync) errno = EIO;  /* cleanup need not preserve errno */
+    return rc;
+}
 
 static void *fake_dlsym(void *, const char *);
 static int fake_dladdr(const void *, Dl_info *);
 #define dlsym fake_dlsym
 #define dladdr fake_dladdr
+#define fsync fake_fsync
+#define unlink fake_unlink
 #include "../themes.c"
+#undef unlink
+#undef fsync
 #undef dlsym
 /* tg_sym keeps what it found: a symbol a case takes away must be looked up again. */
 static void forget_symbols(void) { tg_sym_state.count = 0; }
@@ -140,11 +168,18 @@ static int config(const char *mod, const char *key, char *out, int n) {
     return -1;
 }
 
+static char last_error[1024];
+
 static void log_message(char level, const char *component, const char *fmt, ...) {
     assert(!strcmp(component, "themes"));
-    if (level == TG_ERROR) errors++;
+    if (level == TG_ERROR) {
+        errors++;
+        va_list args;
+        va_start(args, fmt);
+        vsnprintf(last_error, sizeof last_error, fmt, args);
+        va_end(args);
+    }
     if (level == TG_WARN) warnings++;
-    (void)fmt;
 }
 
 static const tg_host host = {
@@ -180,15 +215,39 @@ static void assert_palette_file(const tg_palette *want) {
     char p[512];
     if (host_path(TG_PATH_KIND_RUN, TG_PALETTE_FILE, p, sizeof p) < 0) return;
     FILE *fp = fopen(p, "rb");
-    if (!want) {
+    const tg_style *style = NULL;
+    const tg_style_ext *ext = NULL;
+    static const tg_style none;
+    const tg_palette *console = theme_console(choice, dark_mode[0] != '0', &style, &ext);
+    /* the layout and control looks are a file of their own, beside the palette file */
+    char xp[512];
+    assert(host_path(TG_PATH_KIND_RUN, TG_STYLE_EXT_FILE, xp, sizeof xp) > 0);
+    FILE *xf = fopen(xp, "rb");
+    if (!ext) assert(!xf);
+    else {
+        tg_style_ext_file x;
+        assert(xf && fread(&x, 1, sizeof x, xf) == sizeof x && fgetc(xf) == EOF);
+        assert(x.magic == TG_STYLE_EXT_MAGIC && x.version == TG_STYLE_EXT_VERSION);
+        /* it names the palette file beside it: the hash of those bytes, which the contract's values leave at 0 */
+        tg_style_ext named = x.ext;
+        named.palette_hash_lo = named.palette_hash_hi = 0;
+        assert(memcmp(&named, ext, sizeof *ext) == 0);
+        tg_style_file pf = { .style = { 0 } };
+        size_t psize = style ? sizeof pf : sizeof pf.head;
+        FILE *pfp = fopen(p, "rb");
+        assert(pfp && fread(&pf, 1, sizeof pf, pfp) == psize);
+        fclose(pfp);
+        uint64_t pair = tg_style_pair_hash(&pf, psize);
+        assert(x.ext.palette_hash_lo == (uint32_t)pair && x.ext.palette_hash_hi == (uint32_t)(pair >> 32));
+    }
+    if (xf) fclose(xf);
+    if (!want && !console) {
         assert(!fp);
         return;
     }
+    if (!want) want = console;   /* DJI: its menus stay stock, the console gets the look */
     assert(fp);
     /* shapes make it a version 2 file; without them it stays the version 1 file */
-    const tg_style *style = NULL;
-    static const tg_style none;
-    const tg_palette *console = theme_console(choice, dark_mode[0] != '0', &style);
     if (console && want == theme_palette(choice)) want = console;   /* Windows 7: the translucent one */
     tg_style_file f = { .style = none };
     size_t size = style ? sizeof f : sizeof f.head;
@@ -198,6 +257,51 @@ static void assert_palette_file(const tg_palette *want) {
     assert(f.head.version == (style ? TG_PALETTE_VERSION_STYLED : TG_PALETTE_VERSION));
     assert(memcmp(&f.head.palette, want, sizeof *want) == 0);
     assert(memcmp(&f.style, style ? style : &none, sizeof none) == 0);
+}
+
+static int race_stop, race_bad, race_published, race_checked;
+
+/* Every open names one complete old or new file: publication never exposes a partial write. */
+static void *race_reader(void *unused) {
+    (void)unused;
+    char p[512], xp[512];
+    assert(host_path(TG_PATH_KIND_RUN, TG_PALETTE_FILE, p, sizeof p) > 0);
+    assert(host_path(TG_PATH_KIND_RUN, TG_STYLE_EXT_FILE, xp, sizeof xp) > 0);
+    while (!__atomic_load_n(&race_stop, __ATOMIC_RELAXED)) {
+        int published = __atomic_load_n(&race_published, __ATOMIC_ACQUIRE);
+        int palette_ok = 0, ext_ok = 0;
+        int fd = open(p, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            if (errno != ENOENT) __atomic_store_n(&race_bad, 1, __ATOMIC_RELAXED);
+        } else {
+            tg_style_file f;
+            ssize_t n = read(fd, &f, sizeof f), more = 0;
+            char extra;
+            if (n == (ssize_t)sizeof f) more = read(fd, &extra, 1);
+            close(fd);
+            int plain = n == (ssize_t)sizeof f.head && f.head.version == TG_PALETTE_VERSION;
+            int styled = n == (ssize_t)sizeof f && f.head.version == TG_PALETTE_VERSION_STYLED;
+            palette_ok = (plain || styled) && more == 0 && f.head.magic == TG_PALETTE_MAGIC;
+            if (!palette_ok) __atomic_store_n(&race_bad, 1, __ATOMIC_RELAXED);
+        }
+        int xfd = open(xp, O_RDONLY | O_CLOEXEC);
+        if (xfd < 0) {
+            if (errno != ENOENT) __atomic_store_n(&race_bad, 1, __ATOMIC_RELAXED);
+        } else {
+            tg_style_ext_file x;
+            ssize_t n = read(xfd, &x, sizeof x), more = 0;
+            char extra;
+            if (n == (ssize_t)sizeof x) more = read(xfd, &extra, 1);
+            close(xfd);
+            ext_ok = n == (ssize_t)sizeof x && more == 0 && x.magic == TG_STYLE_EXT_MAGIC &&
+                     x.version == TG_STYLE_EXT_VERSION;
+            if (!ext_ok) __atomic_store_n(&race_bad, 1, __ATOMIC_RELAXED);
+        }
+        /* Even publications are DJI: the reader must have checked both files. */
+        if (palette_ok && (published % 2 || ext_ok))
+            __atomic_store_n(&race_checked, published, __ATOMIC_RELEASE);
+    }
+    return NULL;
 }
 
 int main(void) {
@@ -330,7 +434,7 @@ int main(void) {
         assert(g_palette == previous && cached);
         pending_tasks = 3;
         int before = cleans;
-        const tg_palette *next = !strcmp(choice, "Custom") ? &g_custom : theme_palette(choice);
+        const tg_palette *next = !strcmp(choice, "Custom") ? &g_custom : theme_stock(choice);
         assert_palette_file(!strcmp(choice, "Custom") ? &g_wanted.custom : next);
         assert(CoreRoot__DoesNeedUpdate(&library) >= 0);
         assert(cleans == before + (previous != next));
@@ -346,7 +450,8 @@ int main(void) {
     tg_mod_changed(TG_CHANGED_CONFIG);
     CoreRoot__DoesNeedUpdate(&library);
     const tg_style *shapes = NULL;
-    assert(theme_console(choice, 1, &shapes) == theme_palette(choice) && shapes);
+    const tg_style_ext *looks = NULL;
+    assert(theme_console(choice, 1, &shapes, &looks) == theme_palette(choice) && shapes && !looks);
     assert(shapes->flags == (TG_STYLE_BEVEL | TG_STYLE_CHECKBOX | TG_STYLE_TRACKBAR) && shapes->square == 100);
     assert_palette_file(theme_palette(choice));
     int light_cleans = cleans;
@@ -355,13 +460,30 @@ int main(void) {
     CoreRoot__DoesNeedUpdate(&library);
     assert(cleans == light_cleans && g_palette == theme_palette(choice));
     assert_palette_file(&THEME_LIGHT[THEME_WINDOWS_98]);
-    assert(theme_console(choice, 0, &shapes) == &THEME_LIGHT[THEME_WINDOWS_98] && shapes->bevel_light == 0xffffffff);
+    assert(theme_console(choice, 0, &shapes, &looks) == &THEME_LIGHT[THEME_WINDOWS_98] && shapes->bevel_light == 0xffffffff);
     choice = "Ember";
     tg_mod_changed(TG_CHANGED_CONFIG);
     assert_palette_file(&THEME_LIGHT[THEME_EMBER]);
-    assert(!theme_console("Original", 0, &shapes) && !shapes);
-    assert(theme_console("Windows 7", 1, &shapes) == &THEME_GLASS_WINDOWS_7 && shapes->modal >> 24 == 0xff);
+    assert(!theme_console("Original", 0, &shapes, &looks) && !shapes && !looks);
+    assert(theme_console("Windows 7", 1, &shapes, &looks) == &THEME_GLASS_WINDOWS_7 && shapes->modal >> 24 == 0xff && !looks);
     assert(theme_palette("Windows 7")->color[TG_PAL_CARD] >> 24 == 0xff && THEME_GLASS_WINDOWS_7.color[TG_PAL_CARD] >> 24 < 0xff);
+    /* DJI: DJI's menus keep their stock colors; the console gets the same look in either mode. */
+    assert(!theme_stock("DJI") && theme_stock("Ember") == theme_palette("Ember") && theme_palette("DJI"));
+    assert(theme_console("DJI", 1, &shapes, &looks) == theme_palette("DJI") && shapes && shapes->flags == 0 && shapes->square == 90);
+    assert(looks && looks->flags == (TG_STYLEX_RING | TG_STYLEX_SWITCH | TG_STYLEX_STACKED | TG_STYLEX_STEPPER |
+                                     TG_STYLEX_CENTER | TG_STYLEX_PANELS));
+    assert(looks->ring == 4 && looks->row_h == 106 && looks->font == 1 && looks->switch_on == 0xff00ee8b && looks->switch_knob == 0xffffffff);
+    /* DJI's 152 px rail tabs (168 apart, not DJI's 176, so a fifth tab fits under the mark), its 78 px header and
+     * its #434546 panel edge, measured on the goggles' screen */
+    assert(looks->tab_h == 152 && looks->tab_gap == 16 && looks->head_h == 78);
+    assert((theme_palette("DJI")->color[TG_PAL_CARD_EDGE] & 0xffffff) == 0x434546);
+    assert(theme_console("DJI", 0, &shapes, &looks) == &THEME_LIGHT[THEME_DJI] && shapes && shapes->square == 90 && looks && looks->row_h == 106);
+    /* panels the video shows faintly through (98 % opaque, so a toast behind the console does not read), flat rows and
+     * rail, a black 70 % selection */
+    assert(theme_palette("DJI")->color[TG_PAL_CARD] >> 24 == 0xfa && theme_palette("DJI")->color[TG_PAL_TILE] >> 24 == 0);
+    assert(theme_palette("DJI")->color[TG_PAL_SELECTION] == 0xb3000000);
+    assert(!memcmp(&THEME_LIGHT[THEME_DJI], theme_palette("DJI"), sizeof THEME_LIGHT[0]));
+    assert(theme_palette("DJI")->color[TG_PAL_ACCENT] == 0xffffcc00);
     dark_mode = "1";
     choice = "Custom";
     tg_mod_changed(TG_CHANGED_CONFIG);
@@ -429,7 +551,76 @@ int main(void) {
         missing = live_symbols[i];
         assert(tg_mod_init(&host) == -1);
     }
+    pthread_t reader;
+    assert(pthread_create(&reader, NULL, race_reader, NULL) == 0);
+    for (int i = 0; i < 200; i++) {
+        const tg_style *style = NULL;
+        const tg_style_ext *ext = NULL;
+        const tg_palette *p = theme_console(i % 2 ? "DJI" : "Ember", 1, &style, &ext);
+        publish_palette(&host, p, style, ext);
+        __atomic_store_n(&race_published, i + 1, __ATOMIC_RELEASE);
+        for (int wait = 0; wait < 5000 && __atomic_load_n(&race_checked, __ATOMIC_ACQUIRE) != i + 1; wait++)
+            usleep(1000);
+        assert(__atomic_load_n(&race_checked, __ATOMIC_ACQUIRE) == i + 1);
+    }
+    __atomic_store_n(&race_stop, 1, __ATOMIC_RELAXED);
+    assert(pthread_join(reader, NULL) == 0);
+    assert(!race_bad);
     assert(errors == 7);
+
+    char pal_path[512], ext_path[512];
+    assert(host_path(TG_PATH_KIND_RUN, TG_PALETTE_FILE, pal_path, sizeof pal_path) > 0);
+    assert(host_path(TG_PATH_KIND_RUN, TG_STYLE_EXT_FILE, ext_path, sizeof ext_path) > 0);
+    const tg_style *dji_style = NULL, *ember_style = NULL;
+    const tg_style_ext *dji_ext = NULL, *ember_ext = NULL;
+    const tg_palette *dji = theme_console("DJI", 1, &dji_style, &dji_ext);
+    const tg_palette *ember = theme_console("Ember", 1, &ember_style, &ember_ext);
+    assert(dji_ext && !ember_ext);
+    publish_palette(&host, dji, dji_style, dji_ext);
+    choice = "DJI";
+    fail_sync = 1;
+    publish_palette(&host, ember, ember_style, ember_ext);
+    fail_sync = 0;
+    assert(errors == 8 && !g_pub_valid);
+    assert_palette_file(NULL);
+    publish_palette(&host, dji, dji_style, dji_ext);
+    errors = 0;
+    fail_remove = ext_path;
+    publish_palette(&host, ember, ember_style, ember_ext);
+    assert(!g_pub_valid && errors == 1 && strstr(last_error, ext_path) && strstr(last_error, strerror(EACCES)));
+    assert(access(ext_path, F_OK) == 0);
+    fail_remove = NULL;
+    publish_palette(&host, ember, ember_style, ember_ext);
+    choice = "Ember";
+    assert_palette_file(ember);
+
+    publish_palette(&host, dji, dji_style, dji_ext);
+    choice = "DJI";
+    fail_remove = pal_path;
+    publish_palette(&host, NULL, NULL, NULL);
+    assert(!g_pub_valid && errors == 2 && strstr(last_error, pal_path));
+    assert_palette_file(NULL);
+    fail_remove = ext_path;
+    publish_palette(&host, NULL, NULL, NULL);
+    assert(!g_pub_valid && errors == 3 && strstr(last_error, ext_path));
+    assert(access(ext_path, F_OK) == 0);
+    fail_remove = NULL;
+    publish_palette(&host, NULL, NULL, NULL);
+    choice = "Original";
+    assert_palette_file(NULL);
+    assert(errors == 3);
+    publish_palette(&host, dji, dji_style, dji_ext);
+    failed_fd = -1;
+    fail_sync = 1;
+    assert(install_file(&host, pal_path, "broken", 6) == -1 && errno == ENOSPC);
+    fail_sync = 0;
+    assert(failed_fd >= 0 && fcntl(failed_fd, F_GETFD) == -1 && errno == EBADF);
+    assert(errors == 4 && strstr(last_error, strerror(ENOSPC)));
+    char tmp[576];
+    snprintf(tmp, sizeof tmp, "%s.tmp.%d", pal_path, (int)getpid());
+    assert(access(tmp, F_OK) == -1 && errno == ENOENT);
+    choice = "DJI";
+    assert_palette_file(NULL);
     puts("theme hooks passed");
     return 0;
 }
