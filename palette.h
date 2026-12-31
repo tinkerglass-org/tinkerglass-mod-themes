@@ -8,7 +8,7 @@
 
 static const char *const THEME_NAMES[] = TG_THEME_NAMES;
 static const char *const THEME_ROLES[] = TG_THEME_ROLES;
-/* In THEME_NAMES order, between Original and Custom. */
+/* In THEME_NAMES order, before Custom. */
 #define THEMES(X) \
     X(TINKERGLASS) X(DJI) X(EMBER) X(OCEAN) X(VIOLET) X(JOSHUA) X(NEON) \
     X(WINDOWS_98) X(XP_CLASSIC) X(WINDOWS_XP) X(WINDOWS_7) X(TEMPLEOS) \
@@ -42,7 +42,7 @@ static const tg_style THEME_LIGHT_STYLE[THEME_COUNT] = {
     [THEME_HANNAH_MONTANA_LINUX] = TG_THEME_LIGHT_STYLE_HANNAH_MONTANA_LINUX,
     [THEME_BEBIAN] = TG_THEME_LIGHT_STYLE_BEBIAN,
 };
-_Static_assert(THEME_COUNT + 2 == TG_THEME_NAMES_COUNT, "a palette for each name but Original and Custom");
+_Static_assert(THEME_COUNT + 1 == TG_THEME_NAMES_COUNT, "a palette for each name but Custom");
 _Static_assert(TG_THEME_STYLE_FIELDS_COUNT * sizeof(uint32_t) == sizeof(tg_style), "style_fields is tg_style");
 
 static const struct { uint32_t rgb; int role; } THEME_STOCK[] = {
@@ -56,12 +56,24 @@ static const struct { uint32_t rgb; int role; } THEME_STOCK[] = {
     { TG_THEME_STOCK_RCFOCUS, TG_PAL_SELECTION },
 };
 
-/* NULL keeps each UI's original palette, including when the mod is not selected. */
+/* NULL: no named palette (Custom, or none at all). */
 static inline const tg_palette *theme_palette(const char *name) {
     if (name)
-        for (size_t i = 1; i <= sizeof THEME_PALETTES / sizeof THEME_PALETTES[0]; i++)
-            if (!strcmp(name, THEME_NAMES[i])) return &THEME_PALETTES[i - 1];
+        for (size_t i = 0; i < sizeof THEME_PALETTES / sizeof THEME_PALETTES[0]; i++)
+            if (!strcmp(name, THEME_NAMES[i])) return &THEME_PALETTES[i];
     return NULL;
+}
+
+/* Up to 0.5.0 the theme "Original" left both UIs as they are: the console's own colors, which are Tinkerglass',
+ * and DJI's menus uncolored, whatever Dark mode said. 1: the settings file still holds that choice and the switch
+ * for DJI's menus was never stored. The settings layer hands out the default theme for it, Tinkerglass. */
+static inline int theme_saved_original(const char *conf) {
+    int original = 0;
+    for (const char *l = conf; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        if (!strncmp(l, "dji_menus=", 10)) return 0;
+        if (!strncmp(l, "palette=Original", 16) && (l[16] == '\n' || l[16] == '\r' || !l[16])) original = 1;
+    }
+    return original;
 }
 
 /* What recolors DJI's menus. The DJI theme is their own look: they stay as they are. */

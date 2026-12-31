@@ -2,8 +2,8 @@
 #ifndef TG_THEMES_CONTRACT_H
 #define TG_THEMES_CONTRACT_H
 
-#define TG_THEME_NAMES_COUNT 17
-#define TG_THEME_NAMES { "Original", "Tinkerglass", "DJI", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom" }
+#define TG_THEME_NAMES_COUNT 16
+#define TG_THEME_NAMES { "Tinkerglass", "DJI", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom" }
 #define TG_THEME_ROLES_COUNT 16
 #define TG_THEME_ROLES { "bg_bottom", "line", "text", "muted", "accent", "accent_ink", "mark_end", "off", "card", "card_edge", "rail", "rail_row", "tile", "selection", "chip", "deep" }
 #define TG_THEME_STYLE_FIELDS_COUNT 12

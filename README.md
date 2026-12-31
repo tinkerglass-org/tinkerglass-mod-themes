@@ -8,7 +8,6 @@ menu):
 
 | Theme | Accent | Surfaces |
 |---|---|---|
-| Original | Each UI's original | Unchanged |
 | Tinkerglass | Teal | Blue-green black |
 | DJI | Yellow (`#FFCC00`) | The look of DJI's own menus: two dark grey panels, a yellow focus ring, green switches, icons over the tabs |
 | Ember | Peach | Warm brown-black |
@@ -34,15 +33,25 @@ DJI's menus get the colors of a look, not its shapes.
 DJI's menus stay as they are under **DJI**. Its colors and sizes are read off screenshots of them; nothing of
 DJI's firmware is in it.
 
-**Dark mode** (on by default) is for every theme but Original, DJI and Custom. Off, the console uses
-the theme's light variant; for a Windows look or TempleOS that is its original light appearance. DJI's
-menus keep the dark palette in both modes, because their text stays white.
+**Color DJI's menus** (on by default) is for every theme but DJI. Off, DJI's menus keep their own colors
+and only the console follows the theme. With Tinkerglass in Dark mode that leaves both UIs as they are,
+because the console's own colors are Tinkerglass'.
 
-The web panel previews the active palette, switches themes and Dark mode, and exposes color
+Up to 0.5.0 there was a theme for that, **Original**. Whoever has it saved gets the same screen from 0.5.1 on:
+Tinkerglass, with Color DJI's menus off and Dark mode on (Original ignored Dark mode). The mod stores the two
+switches once, when it first starts with such a settings file, and leaves them alone once they are stored. The
+saved theme line stays, so an older version installed again still shows Original. A theme picked in that older
+version afterwards comes with Color DJI's menus off when 0.5.1 is installed again: the switch was stored.
+
+**Dark mode** (on by default) is for every theme but DJI and Custom. Off, the console uses
+the theme's light variant; for a Windows look or TempleOS that is its original light appearance. DJI's
+menus, when colored, keep the dark palette in both modes, because their text stays white.
+
+The web panel previews the active palette, switches themes, Dark mode and Color DJI's menus, and exposes color
 pickers for all 16 palette roles when **Custom** is chosen (stored in
 `data/themes/custom.conf`). Changes apply live without restarting the goggles UI.
-From the host CLI: `./tg config themes palette=Ember dark=0`. Removing the mod or
-choosing **Original** restores stock colors cleanly.
+From the host CLI: `tg config themes palette=Ember dark=0 dji_menus=0`. Removing the mod restores stock
+colors cleanly.
 
 Each line in `custom.conf` has the form `role=#RRGGBB`. Missing roles fall back to
 the Tinkerglass palette; RGB changes preserve each role's existing opacity
@@ -52,7 +61,7 @@ protected readable surfaces and inks.
 ## Add a theme
 
 1. Add its name to `theme.names` in [contract.json](contract.json) and to `palette.options` and
-   `dark.when` in [mod.json](mod.json). A setting holds at most 24 choices; 17 are taken.
+   `dark.when` and `dji_menus.when` in [mod.json](mod.json). A setting holds at most 24 choices; 16 are taken.
 2. Add its 16 colors to `theme` (opaque but for `line`: DJI's menus use them too; a translucent
    console palette goes into `theme_console`) and its light variant to `theme_light`, under the name in lower
    case with `_` for other characters. Values are `0xAARRGGBB` as decimal numbers, in `roles` order.
@@ -64,7 +73,8 @@ protected readable surfaces and inks.
 ## Rendering
 
 The 16 core palette roles and stock color matches live in [contract.json](contract.json).
-When a non-Original palette is active, the mod publishes a `tg_palette_file`
-snapshot (a `tg_style_file` when the theme has shapes) to `<run>/ui/palette` for the console and recolors DJI's stock Embedded
-Wizard primitives/bitmaps in memory on the UI thread; choosing **Original** leaves
+The mod publishes a `tg_palette_file`
+snapshot (a `tg_style_file` when the theme has shapes) to `<run>/ui/palette` for the console and, with
+Color DJI's menus on, recolors DJI's stock Embedded
+Wizard primitives/bitmaps in memory on the UI thread. Tinkerglass in Dark mode with Color DJI's menus off leaves
 both UIs untouched and removes `<run>/ui/palette`.

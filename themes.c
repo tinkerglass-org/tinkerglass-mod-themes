@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "tg.h"
@@ -43,8 +44,8 @@ static update_fn g_update;
 static flush_fn g_flush;
 static clean_fn g_clean;
 static invalidate_fn g_invalidate;
-static int g_ready, g_applied;
-typedef struct { int index, dark; tg_palette custom; } theme_choice;
+static int g_ready, g_applied, g_applied_menus;
+typedef struct { int index, dark, menus; tg_palette custom; } theme_choice;   /* menus: DJI's are colored */
 static pthread_mutex_t g_choice_lock = PTHREAD_MUTEX_INITIALIZER;
 static theme_choice g_wanted;
 static tg_palette g_custom;
@@ -148,7 +149,66 @@ static void publish_choice(const tg_host *host, const theme_choice *c) {
     const tg_style *style = NULL;
     const tg_palette *p = !strcmp(THEME_NAMES[c->index], "Custom") ? &c->custom
                           : theme_console(THEME_NAMES[c->index], c->dark, &style);
+    /* The console's own colors are Tinkerglass' dark ones: with DJI's menus left alone nothing is published,
+     * as the theme "Original" of 0.5.0 and older did. */
+    if (c->index == THEME_TINKERGLASS && c->dark && !c->menus) p = NULL;
     publish_palette(host, p, style);
+}
+
+/* What colors DJI's menus: NULL leaves them as they are. */
+static const tg_palette *stock_palette(const theme_choice *c, const tg_palette *custom) {
+    if (!c->menus) return NULL;
+    return !strcmp(THEME_NAMES[c->index], "Custom") ? custom : theme_stock(THEME_NAMES[c->index]);
+}
+
+static int saved_original(const tg_host *host) {
+    char path[512], text[8192];
+    if (!host->path || host->path(TG_PATH_KIND_CONFIG, NULL, path, sizeof path) < 0) return 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, text, sizeof text - 1);
+    close(fd);
+    if (n < 0) return 0;
+    text[n] = 0;
+    return theme_saved_original(text);
+}
+
+/* Stores what a saved "Original" means now, so that the settings show it: the switch off, and Dark mode on,
+ * which Original ignored. Its theme line stays, for a version before 0.5.1 that is installed again. Only the
+ * settings layer writes settings (tgd config set); nobody waits for it: the loader tells us when it is done, and
+ * until then read_choice says the same. Once per start; a write that failed is made again at the next. */
+static void store_original(const tg_host *host) {
+    extern char **environ;
+    static char *env[256];
+    static int done;
+    if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
+    const char *tgd = TG_PATH_CURRENT "/" TG_FILE_TGD;
+#ifdef TG_HOST
+    if (getenv("TG_TEST_TGD")) tgd = getenv("TG_TEST_TGD");
+#endif
+    char *argv[] = { (char *)tgd, (char *)"config", (char *)"set", (char *)host->mod_id,
+                     (char *)"dji_menus=0", (char *)"dark=1", NULL };
+    /* dji_glasses' children inherit LD_PRELOAD; built before the fork, after which nothing may allocate */
+    int n = 0;
+    for (int i = 0; environ && environ[i] && n < 255; i++)
+        if (strncmp(environ[i], "LD_PRELOAD=", 11)) env[n++] = environ[i];
+    env[n] = NULL;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            int nul = open("/dev/null", O_RDWR);    /* tgd prints the settings */
+            if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+            execve(tgd, argv, env);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid < 0) {
+        TG_LOG(host, TG_WARN, "cannot store the switch for a saved Original: %s", strerror(errno));
+        return;
+    }
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    TG_LOG(host, TG_INFO, "a saved Original is Tinkerglass now, with DJI's menus left as they are");
 }
 
 static int read_custom_file(const tg_host *host, char buf[TG_THEME_ROLES_COUNT][32], const char *colors[TG_THEME_ROLES_COUNT]) {
@@ -204,13 +264,20 @@ static int read_custom_file(const tg_host *host, char buf[TG_THEME_ROLES_COUNT][
 }
 
 static int read_choice(const tg_host *host, theme_choice *choice, int fallback_invalid) {
-    char name[96] = "", dark[8] = "";
+    char name[96] = "", dark[8] = "", menus[8] = "";
     if (!host->cfg_get || host->cfg_get(NULL, "palette", name, sizeof name) < 0 ||
-        host->cfg_get(NULL, "dark", dark, sizeof dark) < 0) {
+        host->cfg_get(NULL, "dark", dark, sizeof dark) < 0 ||
+        host->cfg_get(NULL, "dji_menus", menus, sizeof menus) < 0) {
         TG_LOG(host, TG_ERROR, "theme settings unavailable");
         return -1;
     }
     choice->dark = dark[0] != '0';
+    choice->menus = menus[0] != '0';
+    if (saved_original(host)) {
+        choice->dark = 1;
+        choice->menus = 0;
+        store_original(host);
+    }
     for (int i = 0; i < TG_THEME_NAMES_COUNT; i++) {
         if (strcmp(name, THEME_NAMES[i])) continue;
         if (!strcmp(name, "Custom")) {
@@ -222,7 +289,10 @@ static int read_choice(const tg_host *host, theme_choice *choice, int fallback_i
                 TG_LOG(host, fallback_invalid ? TG_WARN : TG_ERROR,
                        "invalid custom color %s (expected #RRGGBB)", bad);
                 if (!fallback_invalid) return -1;
-                choice->index = 0;
+                /* both UIs as they are, as before there was a switch */
+                choice->index = THEME_TINKERGLASS;
+                choice->dark = 1;
+                choice->menus = 0;
                 choice->custom = THEME_PALETTES[0];
                 return 0;
             }
@@ -256,15 +326,18 @@ int CoreRoot__DoesNeedUpdate(void *root) {
         theme_choice choice = g_wanted;
         pthread_mutex_unlock(&g_choice_lock);
         int custom = !strcmp(THEME_NAMES[choice.index], "Custom");
-        if (choice.index != g_applied || (custom && memcmp(&choice.custom, &g_custom, sizeof g_custom))) {
+        if (choice.index != g_applied || choice.menus != g_applied_menus ||
+            (custom && memcmp(&choice.custom, &g_custom, sizeof g_custom))) {
             while (g_flush(NULL)) {}
             /* Only this UI thread mutates active colors, with old graphics tasks drained. */
             if (custom) g_custom = choice.custom;
-            __atomic_store_n(&g_palette, custom ? &g_custom : theme_stock(THEME_NAMES[choice.index]), __ATOMIC_RELEASE);
+            __atomic_store_n(&g_palette, stock_palette(&choice, &g_custom), __ATOMIC_RELEASE);
             int discarded = g_clean();
             g_invalidate(root, (ew_rect){ 0, 0, TG_SCREEN_W, TG_SCREEN_H });
             g_applied = choice.index;
-            TG_LOG(H, TG_INFO, "palette %s applied live (%d cached surfaces discarded)", THEME_NAMES[choice.index], discarded);
+            g_applied_menus = choice.menus;
+            TG_LOG(H, TG_INFO, "palette %s%s applied live (%d cached surfaces discarded)", THEME_NAMES[choice.index],
+                   choice.menus ? "" : ", DJI's menus as they are", discarded);
         }
     }
     return fn(root);
@@ -388,15 +461,15 @@ int tg_mod_init(const tg_host *host) {
             g_res_base = info.dli_fbase;
     }
     g_applied = choice.index;
+    g_applied_menus = choice.menus;
     pthread_mutex_lock(&g_choice_lock);
     g_wanted = choice;
     pthread_mutex_unlock(&g_choice_lock);
     g_custom = choice.custom;
-    const tg_palette *initial = !strcmp(THEME_NAMES[choice.index], "Custom") ? &g_custom
-                                : theme_stock(THEME_NAMES[choice.index]);
-    __atomic_store_n(&g_palette, initial, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_palette, stock_palette(&choice, &g_custom), __ATOMIC_RELEASE);
     publish_choice(host, &choice);
     __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);
-    TG_LOG(host, TG_INFO, "palette %s%s", THEME_NAMES[choice.index], choice.dark ? "" : " (light console)");
+    TG_LOG(host, TG_INFO, "palette %s%s%s", THEME_NAMES[choice.index], choice.dark ? "" : " (light console)",
+           choice.menus ? "" : ", DJI's menus as they are");
     return 0;
 }

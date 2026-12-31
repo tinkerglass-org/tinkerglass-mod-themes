@@ -39,6 +39,7 @@
 
   let chosen = $state(String(manifest.config?.palette?.default ?? "Tinkerglass"));
   let dark = $state(manifest.config?.dark?.default !== false);
+  let menus = $state(manifest.config?.dji_menus?.default !== false);
   let customColors = $state<Record<string, string>>(defaults());
   let saving = $state(false);
   let error = $state("");
@@ -51,10 +52,13 @@
     return (theme.tinkerglass[i] & 0xff000000) |
       Number.parseInt((rgbPattern.test(value) ? value : fallback).slice(1), 16);
   }));
-  const named = $derived(chosen !== "Custom" && chosen !== "Original");
+  const named = $derived(chosen !== "Custom");
   // mod.json's dark.when lists the themes with a light variant (DJI has one look)
   const darkWhen = manifest.config?.dark?.when?.palette;
   const hasDark = $derived(named && (darkWhen === undefined || [darkWhen].flat().includes(chosen)));
+  // and dji_menus.when the themes that color DJI's menus (DJI is their own look)
+  const menusWhen = manifest.config?.dji_menus?.when?.palette;
+  const hasMenus = $derived(menusWhen === undefined || [menusWhen].flat().includes(chosen));
   const palette = $derived(chosen === "Custom" ? custom
     : (hasDark && !dark ? lights : palettes)[named ? key(chosen) : "tinkerglass"] ?? palettes.tinkerglass);
 
@@ -79,6 +83,7 @@
       if (!alive || saving) return;
       chosen = config.palette ?? String(manifest.config?.palette?.default ?? "Tinkerglass");
       dark = (config.dark ?? (manifest.config?.dark?.default === false ? "0" : "1")) !== "0";
+      menus = (config.dji_menus ?? (manifest.config?.dji_menus?.default === false ? "0" : "1")) !== "0";
       if (data) customColors = parseCustomConf(new TextDecoder().decode(data));
     } catch (e) {
       if (alive) error = e instanceof Error ? e.message : String(e);
@@ -112,6 +117,21 @@
       await client.setConfig({ dark: next ? "1" : "0" });
     } catch (e) {
       dark = prev;
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function setMenus(next: boolean) {
+    saving = true;
+    error = "";
+    const prev = menus;
+    menus = next;
+    try {
+      await client.setConfig({ dji_menus: next ? "1" : "0" });
+    } catch (e) {
+      menus = prev;
       error = e instanceof Error ? e.message : String(e);
     } finally {
       saving = false;
@@ -155,8 +175,8 @@
           title="{role.replaceAll("_", " ")}: {hex(palette, role)}"></span>
       {/each}
     </div>
-    {#if chosen === "Original"}<span class="small muted">Original console; DJI unchanged.</span>{/if}
-    {#if hasDark && !dark}<span class="small muted">Light console; DJI menus keep the dark palette.</span>{/if}
+    {#if hasMenus && !menus}<span class="small muted">DJI's menus keep their own colors.</span>{/if}
+    {#if hasDark && !dark}<span class="small muted">Light console{menus ? "; DJI's menus keep the dark palette" : ""}.</span>{/if}
   </article>
 
   <div class="field">
@@ -177,6 +197,17 @@
         {manifest.config?.dark?.label ?? "Dark mode"}
       </label>
       {#if manifest.config?.dark?.help}<span class="small muted">{manifest.config.dark.help}</span>{/if}
+    </div>
+  {/if}
+
+  {#if hasMenus}
+    <div class="field">
+      <label class="small" for="themes-dji-menus">
+        <input id="themes-dji-menus" type="checkbox" checked={menus} disabled={saving}
+          onchange={(e) => void setMenus(e.currentTarget.checked)} />
+        {manifest.config?.dji_menus?.label ?? "Color DJI's menus"}
+      </label>
+      {#if manifest.config?.dji_menus?.help}<span class="small muted">{manifest.config.dji_menus.help}</span>{/if}
     </div>
   {/if}
 

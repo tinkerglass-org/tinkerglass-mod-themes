@@ -31,8 +31,8 @@ static int fake_dladdr(const void *, Dl_info *);
 static void forget_symbols(void) { tg_sym_state.count = 0; }
 #undef dladdr
 
-static const char *choice = "Original";
-static const char *dark_mode = "1";
+static const char *choice = "Tinkerglass";
+static const char *dark_mode = "1", *menus = "1";
 static const char *missing;
 static int library, other, errors, warnings, args[4], loads, load_ok = 1;
 static bitmap stock = { .magic = BMP_MAGIC, .format = 1, .w = 3, .h = 2 };
@@ -133,6 +133,10 @@ static int host_path(int kind, const char *mod, char *out, int n) {
         int r = snprintf(out, (size_t)n, "%s/data/%s", dir, mod ? mod : "themes");
         return r >= 0 && r < n ? r : -1;
     }
+    if (kind == TG_PATH_KIND_CONFIG) {      /* no settings file here: migrate.c has the real one */
+        int r = snprintf(out, (size_t)n, "%s/config/%s.conf", dir, mod ? mod : "themes");
+        return r >= 0 && r < n ? r : -1;
+    }
     return -1;
 }
 
@@ -157,6 +161,7 @@ static int config(const char *mod, const char *key, char *out, int n) {
         return snprintf(out, (size_t)n, "%s", choice);
     }
     if (!mod && !strcmp(key, "dark")) return snprintf(out, (size_t)n, "%s", dark_mode);
+    if (!mod && !strcmp(key, "dji_menus")) return snprintf(out, (size_t)n, "%s", menus);
     assert(0);
     return -1;
 }
@@ -237,7 +242,7 @@ int main(void) {
     static const char *const keys[] = { THEMES(X) };
 #undef X
     for (int i = 0; i < THEME_COUNT; i++)
-        for (const char *n = THEME_NAMES[i + 1], *k = keys[i]; *n || *k; n++, k++)
+        for (const char *n = THEME_NAMES[i], *k = keys[i]; *n || *k; n++, k++)
             assert(*k == (*n == ' ' ? '_' : toupper((unsigned char)*n)));
     for (int i = 0; i < TG_THEME_NAMES_COUNT; i++) {
         choice = THEME_NAMES[i];
@@ -352,10 +357,13 @@ int main(void) {
     stock.h = 1;
     stock_name = "DuThemedControlsCommonBackground";
     forget_symbols();
-    choice = "Original";
-    assert(tg_mod_init(&host) == 0);
+    /* the switch off under the default theme: both UIs as they are, nothing published */
+    choice = "Tinkerglass";
+    menus = "0";
+    assert(tg_mod_init(&host) == 0 && !g_palette);
     assert_palette_file(NULL);
     draw_cached_panel();
+    menus = "1";
     for (int i = 0; i < TG_THEME_NAMES_COUNT; i++) {
         choice = THEME_NAMES[i];
         const tg_palette *previous = g_palette;
@@ -411,7 +419,7 @@ int main(void) {
     assert(theme_console(choice, 1, &shapes) == theme_palette(choice) && shapes->flags == TG_STYLE_PANELS);
     choice = "Ember";
     tg_mod_changed(TG_CHANGED_CONFIG);
-    assert(!theme_console("Original", 0, &shapes) && !shapes);
+    assert(!theme_console("unknown", 0, &shapes) && !shapes);
     assert(theme_console("Windows 7", 1, &shapes) == &THEME_GLASS_WINDOWS_7 && shapes->modal >> 24 == 0xff);
     assert(theme_palette("Windows 7")->color[TG_PAL_CARD] >> 24 == 0xff && THEME_GLASS_WINDOWS_7.color[TG_PAL_CARD] >> 24 < 0xff);
     dark_mode = "1";
@@ -451,23 +459,37 @@ int main(void) {
     assert(THEME_PALETTES[0].color[TG_PAL_CARD] == 0xff0b1315);
     choice = "Ember";
     tg_mod_changed(TG_CHANGED_CONFIG);
-    choice = "Original";
-    tg_mod_changed(TG_CHANGED_CONFIG);
-    CoreRoot__DoesNeedUpdate(&library);
-    draw_cached_panel();
-    assert(!g_palette && cached_pixels[0] == TG_THEME_STOCK_MENU_BACKGROUND_FILL &&
-           cached_pixels[1] == TG_THEME_STOCK_MENU_BACKGROUND_BORDER);
-    assert_palette_file(NULL);
+    /* the switch, live: DJI's menus go back to their own colors under every theme, the console keeps the theme's */
+    for (int i = 0; i < TG_THEME_NAMES_COUNT; i++) {
+        choice = THEME_NAMES[i];
+        menus = "1";
+        tg_mod_changed(TG_CHANGED_CONFIG);
+        CoreRoot__DoesNeedUpdate(&library);
+        const tg_palette *colored = g_palette;
+        assert(!colored == !strcmp(choice, "DJI"));
+        menus = "0";
+        tg_mod_changed(TG_CHANGED_CONFIG);
+        CoreRoot__DoesNeedUpdate(&library);
+        draw_cached_panel();
+        assert(!g_palette && cached_pixels[0] == TG_THEME_STOCK_MENU_BACKGROUND_FILL &&
+               cached_pixels[1] == TG_THEME_STOCK_MENU_BACKGROUND_BORDER);
+        packed(TG_THEME_STOCK_ACCENT, 255, TG_THEME_STOCK_ACCENT);
+        assert_palette_file(!strcmp(choice, "Tinkerglass") ? NULL : !strcmp(choice, "Custom") ? &g_wanted.custom : theme_palette(choice));
+    }
+    choice = "Tinkerglass";
     int before = cleans;
     choice = NULL;
     tg_mod_changed(TG_CHANGED_CONFIG);
     CoreRoot__DoesNeedUpdate(&library);
     assert(errors == 1 && cleans == before && !g_palette);
     assert(tg_mod_init(&host) == -1);
+    /* a Custom file that cannot be read: both UIs as they are, whatever the switch says */
     choice = "Custom";
+    menus = "1";
     write_custom_conf("card=#123456789\n");
     int before_warnings = warnings;
     assert(tg_mod_init(&host) == 0 && !g_palette && g_applied == 0);
+    assert_palette_file(NULL);
     assert(warnings == before_warnings + 1);
     write_custom_conf(NULL);
     choice = "Ember";

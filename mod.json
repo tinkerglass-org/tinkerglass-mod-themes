@@ -3,9 +3,9 @@
   "sdk": "^1.6.0",
   "id": "themes",
   "name": "Themes",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "summary": "Matching color palettes and looks for the tinkerglass console and DJI menus.",
-  "description": "Choose a palette (Tinkerglass, Ember, Ocean, Violet, Joshua, Neon), a system look (Windows 98, XP Classic, Windows XP, Windows 7, TempleOS, Hannah Montana Linux, Bebian, Ubuntu) or Custom for the console and the stock UI's accents, panel backgrounds and borders. The Windows looks, TempleOS, Hannah Montana Linux and Bebian also change the console's shapes: square or raised edges, a title band, check boxes and trackbars; Windows 7 is translucent. DJI gives the console the look of DJI's own menus, which stay as they are. Dark mode off gives the console the light variant of a palette. Custom reveals individual color pickers in the web panel. Original leaves both UIs unchanged. Pictures, video and warning/error/status colors stay unchanged. Theme changes apply live.",
+  "description": "Choose a palette (Tinkerglass, Ember, Ocean, Violet, Joshua, Neon), a system look (Windows 98, XP Classic, Windows XP, Windows 7, TempleOS, Hannah Montana Linux, Bebian, Ubuntu) or Custom for the console and the stock UI's accents, panel backgrounds and borders. The Windows looks, TempleOS, Hannah Montana Linux and Bebian also change the console's shapes: square or raised edges, a title band, check boxes and trackbars; Windows 7 is translucent. DJI gives the console the look of DJI's own menus, which stay as they are. Dark mode off gives the console the light variant of a palette. Custom reveals individual color pickers in the web panel. With Color DJI's menus off, DJI's menus keep their own colors under every theme. Pictures, video and warning/error/status colors stay unchanged. Theme changes apply live.",
   "images": [
     "docs/screenshots/example1.png",
     "docs/screenshots/example2.png",
@@ -31,7 +31,7 @@
       "label": "Theme",
       "default": "Tinkerglass",
       "live": true,
-      "options": ["Original", "Tinkerglass", "DJI", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom"],
+      "options": ["Tinkerglass", "DJI", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom"],
       "help": "Colors the console and DJI menus live, without restarting the UI. Pictures, video and warning colors stay unchanged."
     },
     "dark": {
@@ -40,7 +40,15 @@
       "default": true,
       "live": true,
       "when": { "palette": ["Tinkerglass", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu"] },
-      "help": "Off: the console uses the light variant of the theme. DJI's menus keep the dark one, because their text stays white."
+      "help": "Off: the console uses the light variant of the theme. When DJI's menus are colored, they keep the dark one, because their text stays white."
+    },
+    "dji_menus": {
+      "type": "bool",
+      "label": "Color DJI's menus",
+      "default": true,
+      "live": true,
+      "when": { "palette": ["Tinkerglass", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom"] },
+      "help": "Off: DJI's menus keep their own colors with every theme, and only the console follows the theme."
     }
   },
   "data": {
