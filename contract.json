@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/tinkerglass-org/tinkerglass/refs/heads/main/contract/mod-contract.schema.json",
   "$comment": "Named palettes, straight-alpha AARRGGBB in roles order. Original leaves both renderers unchanged. A palette's key is its name in lower case with _ for other characters. theme_console holds the dark palette of the console where it differs from the one that the DJI menus get (a translucent one: the menus need opaque colors). theme_light holds the light variant of each palette (Dark mode off, console only; DJI has none); theme_style and theme_light_style hold tg_style values in style_fields order for the palettes that change shapes. DJI's colors and sizes are read off screenshots of DJI's menus, and DJI's menus keep their own colors under it. Stock RGB values exclude external images. The menu's and the selection's background bitmaps are found by their resource names in DJI's UI (themes.c). Their interior opacity is normalized to match the console's opaque surfaces while retaining edge coverage.",
   "theme": {
     "names": [

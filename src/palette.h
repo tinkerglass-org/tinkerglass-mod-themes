@@ -4,7 +4,7 @@
 
 #include <string.h>
 #include "tg_palette.h"
-#include "gen/tg_themes_contract.h"
+#include "../gen/tg_themes_contract.h"
 
 static const char *const THEME_NAMES[] = TG_THEME_NAMES;
 static const char *const THEME_ROLES[] = TG_THEME_ROLES;

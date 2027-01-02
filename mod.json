@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/tinkerglass-org/tinkerglass/refs/heads/main/contract/mod.schema.json",
   "schema": 3,
   "sdk": "^1.6.0",
   "id": "themes",
@@ -17,21 +18,56 @@
     "docs/screenshots/win98.png"
   ],
   "authors": [
-    { "name": "stv0g", "github": "https://github.com/stv0g" }
+    {
+      "name": "stv0g",
+      "github": "https://github.com/stv0g"
+    }
   ],
   "license": "AGPL-3.0-or-later",
-  "platforms": { "zv902": "1.0.1600", "zv300": "1.0.1500" },
-  "requires": { "core.settings": "^1.10.0" },
+  "platforms": {
+    "zv902": "1.0.1600",
+    "zv300": "1.0.1500"
+  },
+  "requires": {
+    "core.settings": "^1.10.0"
+  },
   "maturity": "beta",
   "default": false,
-  "build": { "preload": { "src": ["themes.c"], "libs": ["dl"] } },
+  "build": {
+    "preload": {
+      "src": [
+        "src/mod.c"
+      ],
+      "libs": [
+        "dl"
+      ]
+    }
+  },
   "config": {
     "palette": {
       "type": "enum",
       "label": "Theme",
       "default": "Tinkerglass",
       "live": true,
-      "options": ["Original", "Tinkerglass", "DJI", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu", "Custom"],
+      "options": [
+        "Original",
+        "Tinkerglass",
+        "DJI",
+        "Ember",
+        "Ocean",
+        "Violet",
+        "Joshua",
+        "Neon",
+        "Windows 98",
+        "XP Classic",
+        "Windows XP",
+        "Windows 7",
+        "TempleOS",
+        "Hannah Montana Linux",
+        "Bebian",
+        "Ubuntu",
+        "Custom"
+      ],
       "help": "Colors the console and DJI menus live, without restarting the UI. Pictures, video and warning colors stay unchanged."
     },
     "dark": {
@@ -39,7 +75,24 @@
       "label": "Dark mode",
       "default": true,
       "live": true,
-      "when": { "palette": ["Tinkerglass", "Ember", "Ocean", "Violet", "Joshua", "Neon", "Windows 98", "XP Classic", "Windows XP", "Windows 7", "TempleOS", "Hannah Montana Linux", "Bebian", "Ubuntu"] },
+      "when": {
+        "palette": [
+          "Tinkerglass",
+          "Ember",
+          "Ocean",
+          "Violet",
+          "Joshua",
+          "Neon",
+          "Windows 98",
+          "XP Classic",
+          "Windows XP",
+          "Windows 7",
+          "TempleOS",
+          "Hannah Montana Linux",
+          "Bebian",
+          "Ubuntu"
+        ]
+      },
       "help": "Off: the console uses the light variant of the theme. DJI's menus keep the dark one, because their text stays white."
     }
   },
@@ -51,6 +104,11 @@
       "max_kb": 2
     }
   },
-  "capabilities": ["recolors stock UI drawing colors in memory", "publishes the console color palette and shapes dynamically"],
-  "web": { "panel": "web/Panel.svelte" }
+  "capabilities": [
+    "recolors stock UI drawing colors in memory",
+    "publishes the console color palette and shapes dynamically"
+  ],
+  "web": {
+    "panel": "web/Panel.svelte"
+  }
 }
